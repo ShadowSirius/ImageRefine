@@ -28,6 +28,9 @@
 #define STB_IMAGE_RESIZE_IMPLEMENTATION
 #include "stb_image_resize2.h"
 
+// --- Custom Drawing ---
+#include "image_drawing.h"
+
 // --- JSON Library ---
 #include "json.hpp"
 
@@ -83,13 +86,15 @@ void from_json(const json& j, CropRectangle& r) { j.at("x").get_to(r.x); j.at("y
 void to_json(json& j, const TextBox& t) { j = json{{"text", std::string(t.text)}, {"position_px", t.position_px}, {"font_size", t.font_size}, {"color", t.color}}; }
 void from_json(const json& j, TextBox& t) { 
     std::string text_str; j.at("text").get_to(text_str);
-    strncpy_s(t.text, sizeof(t.text), text_str.c_str(), sizeof(t.text) - 1);
+    strncpy(t.text, text_str.c_str(), sizeof(t.text) - 1);
+    t.text[sizeof(t.text) - 1] = '\0';
     j.at("position_px").get_to(t.position_px); j.at("font_size").get_to(t.font_size); j.at("color").get_to(t.color);
 }
 void to_json(json& j, const TimeScaleMarker& m) { j = json{{"text", std::string(m.text)}, {"start_pos_px", m.start_pos_px}, {"length_px", m.length_px}, {"color", m.color}, {"thickness", m.thickness}, {"font_size", m.font_size}, {"font_color", m.font_color}}; }
 void from_json(const json& j, TimeScaleMarker& m) { 
     std::string text_str; j.at("text").get_to(text_str);
-    strncpy_s(m.text, sizeof(m.text), text_str.c_str(), sizeof(m.text) - 1);
+    strncpy(m.text, text_str.c_str(), sizeof(m.text) - 1);
+    m.text[sizeof(m.text) - 1] = '\0';
     j.at("start_pos_px").get_to(m.start_pos_px); j.at("length_px").get_to(m.length_px);
     j.at("color").get_to(m.color); 
     if(j.contains("thickness")) j.at("thickness").get_to(m.thickness); else m.thickness = 2.0f;
@@ -150,6 +155,71 @@ void AddImageToList(const std::string& path, std::vector<std::unique_ptr<LoadedI
     }
 }
 
+// --- Preview Helpers ---
+static GLuint preview_texture_id = 0;
+static int preview_width = 0;
+static int preview_height = 0;
+static bool is_preview_dirty = true;
+
+void DeletePreviewTexture() {
+    if (preview_texture_id != 0) {
+        glDeleteTextures(1, &preview_texture_id);
+        preview_texture_id = 0;
+        preview_width = 0;
+        preview_height = 0;
+    }
+}
+
+void GeneratePreviewTexture(
+    const char* image_path,
+    const CropRectangle& crop,
+    int output_w, int output_h,
+    GLuint* out_texture, int* out_w, int* out_h
+) {
+    if (output_w <= 0 || output_h <= 0) return;
+
+    int w, h, channels;
+    unsigned char* source_data = stbi_load(image_path, &w, &h, &channels, 4);
+    if (!source_data) {
+        std::cerr << "Error: Could not reload image for preview: " << image_path << std::endl;
+        return;
+    }
+
+    int crop_x = std::max(0, (int)crop.x);
+    int crop_y = std::max(0, (int)crop.y);
+    int crop_w = std::min((int)crop.width, w - crop_x);
+    int crop_h = std::min((int)crop.height, h - crop_y);
+
+    if (crop_w <= 0 || crop_h <= 0) {
+        stbi_image_free(source_data);
+        return;
+    }
+
+    std::vector<unsigned char> cropped_data((size_t)crop_w * crop_h * 4);
+    for (int row = 0; row < crop_h; ++row) {
+        unsigned char* src_ptr = source_data + ((long long)(crop_y + row) * w + crop_x) * 4;
+        unsigned char* dst_ptr = cropped_data.data() + (long long)row * crop_w * 4;
+        memcpy(dst_ptr, src_ptr, (size_t)crop_w * 4);
+    }
+    stbi_image_free(source_data);
+
+    std::vector<unsigned char> resized_data((size_t)output_w * output_h * 4);
+    stbir_resize_uint8_linear(cropped_data.data(), crop_w, crop_h, 0, resized_data.data(), output_w, output_h, 0, STBIR_RGBA);
+
+    if (*out_texture != 0) {
+        glDeleteTextures(1, out_texture);
+    }
+    glGenTextures(1, out_texture);
+    glBindTexture(GL_TEXTURE_2D, *out_texture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, output_w, output_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, resized_data.data());
+
+    *out_w = output_w;
+    *out_h = output_h;
+}
+
+
 enum class PreviewMode { FullView, CroppedPreview };
 
 
@@ -196,6 +266,7 @@ int main() {
 
     static std::string export_status_message = "";
     static PreviewMode preview_mode = PreviewMode::FullView;
+    static int final_w = 0, final_h = 0;
     static bool is_editing_crop = false;
     static bool is_editing_overlays = false;
 
@@ -212,7 +283,7 @@ int main() {
     static std::vector<AppState> redo_stack;
     
     auto GetCurrentState = [&]() { return AppState{crop_rect, text_boxes, scale_marker}; };
-    auto RestoreState = [&](const AppState& state) { crop_rect = state.rect; text_boxes = state.text_boxes; scale_marker = state.scale_marker; };
+    auto RestoreState = [&](const AppState& state) { crop_rect = state.rect; text_boxes = state.text_boxes; scale_marker = state.scale_marker; is_preview_dirty = true; };
     auto PushUndoState = [&](const AppState& state) { undo_stack.push_back(state); redo_stack.clear(); };
 
     // --- Main Loop ---
@@ -270,6 +341,8 @@ int main() {
                 const bool is_highlighted = (highlightedImageIndex == i);
                 if (ImGui::Selectable(filename_str.c_str(), is_highlighted)) { highlightedImageIndex = i; }
                 if (is_highlighted && ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) {
+                    DeletePreviewTexture();
+                    is_preview_dirty = true;
                     selectedImageIndex = i;
                     preview_mode = PreviewMode::FullView;
                     is_editing_crop = false;
@@ -302,6 +375,7 @@ int main() {
                         crop_rect = saved_presets[i].rect;
                         scale_marker = saved_presets[i].scale_marker;
                         text_boxes = saved_presets[i].text_boxes;
+                        is_preview_dirty = true;
                     }
                     if (selected_preset_index == i) ImGui::SetItemDefaultFocus();
                 }
@@ -339,7 +413,7 @@ int main() {
             const char* edit_overlays_text = is_editing_overlays ? "Finish Overlay Edit" : "Edit Overlays";
             if(ImGui::Button(edit_overlays_text)) { is_editing_overlays = !is_editing_overlays; }
 
-            if (ImGui::Button("View Cropped")) { preview_mode = PreviewMode::CroppedPreview; is_editing_crop = false; is_editing_overlays = false; }
+            if (ImGui::Button("View Cropped")) { preview_mode = PreviewMode::CroppedPreview; is_editing_crop = false; is_editing_overlays = false; is_preview_dirty = true; }
             if(preview_mode == PreviewMode::CroppedPreview) { ImGui::SameLine(); if(ImGui::Button("View Full")) { preview_mode = PreviewMode::FullView; } }
             
             bool made_change = false;
@@ -347,10 +421,10 @@ int main() {
             ImGui::Text("Crop Parameters");
             ImGui::BeginDisabled(!is_editing_crop);
             {
-                if(ImGui::InputFloat("Pos X", &crop_rect.x, 1.0f, 10.0f, "%.1f")) made_change = true;
-                if(ImGui::InputFloat("Pos Y", &crop_rect.y, 1.0f, 10.0f, "%.1f")) made_change = true;
-                if(ImGui::InputFloat("Width", &crop_rect.width, 1.0f, 10.0f, "%.1f")) made_change = true;
-                if(ImGui::InputFloat("Height", &crop_rect.height, 1.0f, 10.0f, "%.1f")) made_change = true;
+                if(ImGui::InputFloat("Pos X", &crop_rect.x, 1.0f, 10.0f, "%.1f")) { made_change = true; is_preview_dirty = true; }
+                if(ImGui::InputFloat("Pos Y", &crop_rect.y, 1.0f, 10.0f, "%.1f")) { made_change = true; is_preview_dirty = true; }
+                if(ImGui::InputFloat("Width", &crop_rect.width, 1.0f, 10.0f, "%.1f")) { made_change = true; is_preview_dirty = true; }
+                if(ImGui::InputFloat("Height", &crop_rect.height, 1.0f, 10.0f, "%.1f")) { made_change = true; is_preview_dirty = true; }
             }
             ImGui::EndDisabled();
 
@@ -401,20 +475,28 @@ int main() {
             ImGui::Separator();
             ImGui::Text("Export Scaling");
             static float calibration_length_mm = 100.0f;
-            static float desired_output_width_mm = 50.0f;
+            static float desired_output_long_side_mm = 50.0f;
             static ImVec2 aspect_ratio = {16, 9};
-            static int final_w = 0, final_h = 0;
             ImGui::InputFloat("Scale Marker is (mm)", &calibration_length_mm, 1.0f, 10.0f, "%.2f");
-            ImGui::InputFloat("Output Width (mm)", &desired_output_width_mm, 1.0f, 10.0f, "%.2f");
+            ImGui::InputFloat("Output Long Side (mm)", &desired_output_long_side_mm, 1.0f, 10.0f, "%.2f");
             ImGui::InputFloat2("Aspect Ratio", &aspect_ratio.x, "%.1f");
             if (ImGui::Button("Calculate Output Res")) {
                 if (calibration_length_mm > 0 && scale_marker.length_px > 0 && aspect_ratio.x > 0 && aspect_ratio.y > 0) {
                     float pixels_per_mm = scale_marker.length_px / calibration_length_mm;
-                    final_w = (int)(desired_output_width_mm * pixels_per_mm);
-                    final_h = (int)(final_w * (aspect_ratio.y / aspect_ratio.x));
+                    float long_side_pixels = desired_output_long_side_mm * pixels_per_mm;
+
+                    bool is_landscape = aspect_ratio.x >= aspect_ratio.y;
+                    if (is_landscape) { // Width is the long side
+                        final_w = (int)long_side_pixels;
+                        final_h = (int)(final_w * (aspect_ratio.y / aspect_ratio.x));
+                    } else { // Height is the long side
+                        final_h = (int)long_side_pixels;
+                        final_w = (int)(final_h * (aspect_ratio.x / aspect_ratio.y));
+                    }
                 } else {
                     final_w = 0; final_h = 0;
                 }
+                is_preview_dirty = true;
             }
             ImGui::Text("Output Resolution: %d x %d", final_w, final_h);
             
@@ -455,6 +537,71 @@ int main() {
                                         final_data = resized_data.data();
                                         final_width = final_w;
                                         final_height = final_h;
+                                    }
+
+                                    // --- Render Overlays onto the final image data ---
+                                    static std::vector<char> font_buffer;
+                                    static stbtt_fontinfo font_info;
+                                    static bool font_loaded = false;
+                                    if (!font_loaded) {
+                                        font_buffer = read_font_file("libs/imgui/misc/fonts/DroidSans.ttf");
+                                        if (!font_buffer.empty()) {
+                                            if (stbtt_InitFont(&font_info, (const unsigned char*)font_buffer.data(), stbtt_GetFontOffsetForIndex((const unsigned char*)font_buffer.data(), 0))) {
+                                                font_loaded = true;
+                                            } else {
+                                                std::cerr << "Error: Failed to initialize font." << std::endl;
+                                            }
+                                        }
+                                    }
+
+                                    if (font_loaded) {
+                                        float scale_x = (crop_w > 0) ? (float)final_width / crop_w : 1.0f;
+
+                                        // Draw Time Scale Marker
+                                        {
+                                            ImVec2 scale_start_relative(scale_marker.start_pos_px.x - crop_x, scale_marker.start_pos_px.y - crop_y);
+                                            ImVec2 scale_start_on_final(scale_start_relative.x * scale_x, scale_start_relative.y * scale_x);
+                                            float scale_length_on_final = scale_marker.length_px * scale_x;
+
+                                            unsigned char r = (unsigned char)(scale_marker.color.x * 255);
+                                            unsigned char g = (unsigned char)(scale_marker.color.y * 255);
+                                            unsigned char b = (unsigned char)(scale_marker.color.z * 255);
+                                            unsigned char a = (unsigned char)(scale_marker.color.w * 255);
+                                            int thickness = (int)scale_marker.thickness;
+
+                                            int x0 = (int)scale_start_on_final.x;
+                                            int y0 = (int)scale_start_on_final.y;
+                                            int x1 = (int)(x0 + scale_length_on_final);
+
+                                            drawLine(final_data, final_width, final_height, x0, y0, x1, y0, r, g, b, a, thickness);
+                                            drawLine(final_data, final_width, final_height, x0, y0 - 5, x0, y0 + 5, r, g, b, a, thickness);
+                                            drawLine(final_data, final_width, final_height, x1, y0 - 5, x1, y0 + 5, r, g, b, a, thickness);
+
+                                            float scaled_font_size = scale_marker.font_size * scale_x;
+                                            ImVec2 text_size = ImGui::CalcTextSize(scale_marker.text); // Approximation
+                                            int text_x = x0 + (int)(scale_length_on_final / 2.0f) - (int)(text_size.x * (scaled_font_size / ImGui::GetFontSize()) / 2.0f);
+                                            int text_y = y0 - (int)scaled_font_size - 2;
+
+                                            unsigned char tr = (unsigned char)(scale_marker.font_color.x * 255);
+                                            unsigned char tg = (unsigned char)(scale_marker.font_color.y * 255);
+                                            unsigned char tb = (unsigned char)(scale_marker.font_color.z * 255);
+                                            unsigned char ta = (unsigned char)(scale_marker.font_color.w * 255);
+
+                                            drawText(final_data, final_width, final_height, text_x, text_y, scale_marker.text, &font_info, scaled_font_size, tr, tg, tb, ta);
+                                        }
+
+                                        // Draw Text Boxes
+                                        for (const auto& tb : text_boxes) {
+                                            ImVec2 tb_pos_relative(tb.position_px.x - crop_x, tb.position_px.y - crop_y);
+                                            ImVec2 tb_pos_on_final(tb_pos_relative.x * scale_x, tb_pos_relative.y * scale_x);
+
+                                            unsigned char r = (unsigned char)(tb.color.x * 255);
+                                            unsigned char g = (unsigned char)(tb.color.y * 255);
+                                            unsigned char b = (unsigned char)(tb.color.z * 255);
+                                            unsigned char a = (unsigned char)(tb.color.w * 255);
+
+                                            drawText(final_data, final_width, final_height, (int)tb_pos_on_final.x, (int)tb_pos_on_final.y, tb.text, &font_info, tb.font_size * scale_x, r, g, b, a);
+                                        }
                                     }
 
                                     std::filesystem::path p(image_to_process->path);
@@ -520,29 +667,67 @@ int main() {
                     ImDrawList* draw_list = ImGui::GetWindowDrawList();
                     
                     if (preview_mode == PreviewMode::CroppedPreview) {
-                        ImVec2 cropped_display_size(crop_rect.width * zoom_level, crop_rect.height * zoom_level);
-                        ImVec2 final_pos(ImVec2((ImGui::GetWindowSize().x - cropped_display_size.x) * 0.5f + image_offset.x, (ImGui::GetWindowSize().y - cropped_display_size.y) * 0.5f + image_offset.y));
-                        ImGui::SetCursorPos(final_pos);
-                        ImVec2 uv0(crop_rect.x / currentImage->width, crop_rect.y / currentImage->height);
-                        ImVec2 uv1(ImVec2((crop_rect.x + crop_rect.width) / currentImage->width, (crop_rect.y + crop_rect.height) / currentImage->height));
-                        ImGui::Image((void*)(intptr_t)currentImage->textureID, cropped_display_size, uv0, uv1, ImVec4(1,1,1,1), ImVec4(0,0,0,0));
-                        
-                        ImVec2 cropped_image_screen_pos = ImVec2(ImGui::GetCursorScreenPos().x + final_pos.x, ImGui::GetCursorScreenPos().y + final_pos.y);
-                        
-                        ImVec2 scale_start_relative(scale_marker.start_pos_px.x - crop_rect.x, scale_marker.start_pos_px.y - crop_rect.y);
-                        ImVec2 scale_start_screen(ImVec2(cropped_image_screen_pos.x + scale_start_relative.x * zoom_level, cropped_image_screen_pos.y + scale_start_relative.y * zoom_level));
-                        ImVec2 scale_end_screen(ImVec2(scale_start_screen.x + scale_marker.length_px * zoom_level, scale_start_screen.y));
-                        ImU32 scale_line_color = ImGui::ColorConvertFloat4ToU32(scale_marker.color);
-                        draw_list->AddLine(scale_start_screen, scale_end_screen, scale_line_color, scale_marker.thickness);
-                        draw_list->AddLine(ImVec2(scale_start_screen.x, scale_start_screen.y-5), ImVec2(scale_start_screen.x, scale_start_screen.y+5), scale_line_color, scale_marker.thickness);
-                        draw_list->AddLine(ImVec2(scale_end_screen.x, scale_end_screen.y-5), ImVec2(scale_end_screen.x, scale_end_screen.y+5), scale_line_color, scale_marker.thickness);
-                        ImVec2 text_size_scale = ImGui::CalcTextSize(scale_marker.text);
-                        draw_list->AddText(NULL, scale_marker.font_size * zoom_level, ImVec2(scale_start_screen.x + (scale_marker.length_px * zoom_level / 2) - text_size_scale.x * (scale_marker.font_size * zoom_level / ImGui::GetFontSize()) / 2.0f, scale_start_screen.y - (scale_marker.font_size * zoom_level) - 2), ImGui::ColorConvertFloat4ToU32(scale_marker.font_color), scale_marker.text);
+                        if (is_preview_dirty && selectedImageIndex != -1 && final_w > 0 && final_h > 0) {
+                            GeneratePreviewTexture(images[selectedImageIndex]->path.c_str(), crop_rect, final_w, final_h, &preview_texture_id, &preview_width, &preview_height);
+                            is_preview_dirty = false;
+                            zoom_level = calculate_fit_zoom((float)preview_width, (float)preview_height, ImGui::GetContentRegionAvail());
+                            image_offset = ImVec2(0.0f, 0.0f);
+                        }
 
-                        for (const auto& tb : text_boxes) {
-                            ImVec2 tb_pos_relative(tb.position_px.x - crop_rect.x, tb.position_px.y - crop_rect.y);
-                            ImVec2 text_pos_screen(ImVec2(cropped_image_screen_pos.x + tb_pos_relative.x * zoom_level, cropped_image_screen_pos.y + tb_pos_relative.y * zoom_level));
-                            draw_list->AddText(NULL, tb.font_size * zoom_level, text_pos_screen, ImGui::ColorConvertFloat4ToU32(tb.color), tb.text);
+                        if (preview_texture_id != 0) {
+                            ImVec2 preview_display_size(preview_width * zoom_level, preview_height * zoom_level);
+                            ImVec2 final_pos(ImVec2((ImGui::GetWindowSize().x - preview_display_size.x) * 0.5f + image_offset.x, (ImGui::GetWindowSize().y - preview_display_size.y) * 0.5f + image_offset.y));
+                            ImGui::SetCursorPos(final_pos);
+                            ImGui::Image((void*)(intptr_t)preview_texture_id, preview_display_size, ImVec2(0,0), ImVec2(1,1));
+
+                            ImVec2 preview_image_screen_pos = ImGui::GetItemRectMin();
+
+                            float scale_x = (crop_rect.width > 0) ? (float)preview_width / crop_rect.width : 1.0f;
+
+                            // Draw Time Scale Marker
+                            ImVec2 scale_start_relative(scale_marker.start_pos_px.x - crop_rect.x, scale_marker.start_pos_px.y - crop_rect.y);
+                            ImVec2 scale_start_on_preview(scale_start_relative.x * scale_x, scale_start_relative.y * scale_x); // Use scale_x for both for uniform scaling
+                            float scale_length_on_preview = scale_marker.length_px * scale_x;
+                            ImVec2 scale_start_screen(preview_image_screen_pos.x + scale_start_on_preview.x * zoom_level, preview_image_screen_pos.y + scale_start_on_preview.y * zoom_level);
+                            ImVec2 scale_end_screen(ImVec2(scale_start_screen.x + scale_length_on_preview * zoom_level, scale_start_screen.y));
+                            ImU32 scale_line_color = ImGui::ColorConvertFloat4ToU32(scale_marker.color);
+                            float line_thickness = scale_marker.thickness * zoom_level;
+                            draw_list->AddLine(scale_start_screen, scale_end_screen, scale_line_color, line_thickness);
+                            draw_list->AddLine(ImVec2(scale_start_screen.x, scale_start_screen.y - 5 * zoom_level), ImVec2(scale_start_screen.x, scale_start_screen.y + 5 * zoom_level), scale_line_color, line_thickness);
+                            draw_list->AddLine(ImVec2(scale_end_screen.x, scale_end_screen.y-5 * zoom_level), ImVec2(scale_end_screen.x, scale_end_screen.y+5 * zoom_level), scale_line_color, line_thickness);
+
+                            float scaled_font_size_marker = scale_marker.font_size * scale_x * zoom_level;
+                            ImVec2 text_size_scale = ImGui::CalcTextSize(scale_marker.text);
+                            ImVec2 text_pos_scale(scale_start_screen.x + (scale_length_on_preview * zoom_level / 2.0f) - (text_size_scale.x * (scaled_font_size_marker / ImGui::GetFontSize()) / 2.0f), scale_start_screen.y - scaled_font_size_marker - (2 * zoom_level));
+                            draw_list->AddText(NULL, scaled_font_size_marker, text_pos_scale, ImGui::ColorConvertFloat4ToU32(scale_marker.font_color), scale_marker.text);
+
+                            // Draw Text Boxes
+                            for (const auto& tb : text_boxes) {
+                                ImVec2 tb_pos_relative(tb.position_px.x - crop_rect.x, tb.position_px.y - crop_rect.y);
+                                ImVec2 tb_pos_on_preview(tb_pos_relative.x * scale_x, tb_pos_relative.y * scale_x); // Use scale_x for both
+                                ImVec2 text_pos_screen(preview_image_screen_pos.x + tb_pos_on_preview.x * zoom_level, preview_image_screen_pos.y + tb_pos_on_preview.y * zoom_level);
+                                draw_list->AddText(NULL, tb.font_size * scale_x * zoom_level, text_pos_screen, ImGui::ColorConvertFloat4ToU32(tb.color), tb.text);
+                            }
+
+                            if (ImGui::IsWindowHovered()) {
+                                float wheel = io.MouseWheel;
+                                if (wheel != 0) {
+                                    ImVec2 mouse_pos_in_window = ImVec2(io.MousePos.x - preview_image_screen_pos.x, io.MousePos.y - preview_image_screen_pos.y);
+                                    ImVec2 mouse_pos_in_image(mouse_pos_in_window.x / zoom_level, mouse_pos_in_window.y / zoom_level);
+                                    float old_zoom_level = zoom_level;
+                                    zoom_level *= (wheel > 0) ? 1.1f : 0.9f;
+                                    zoom_level = std::min(std::max(zoom_level, 0.1f), 10.0f);
+                                    image_offset.x += (mouse_pos_in_image.x * old_zoom_level) - (mouse_pos_in_image.x * zoom_level);
+                                    image_offset.y += (mouse_pos_in_image.y * old_zoom_level) - (mouse_pos_in_image.y * zoom_level);
+                                }
+                                if (ImGui::IsMouseDragging(ImGuiMouseButton_Left) && drag_state == DragState::None) {
+                                    image_offset.x += io.MouseDelta.x;
+                                    image_offset.y += io.MouseDelta.y;
+                                }
+                            }
+
+                        } else {
+                            ImGui::Text("Click 'Calculate Output Res' and then 'View Cropped' to generate final preview.");
                         }
                     } else {
                         ImGui::SetCursorPos(ImVec2((ImGui::GetWindowSize().x - display_size.x) * 0.5f + image_offset.x, (ImGui::GetWindowSize().y - display_size.y) * 0.5f + image_offset.y));
@@ -744,6 +929,7 @@ int main() {
         glfwSwapBuffers(window);
     }
 
+    DeletePreviewTexture();
     images.clear();
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
