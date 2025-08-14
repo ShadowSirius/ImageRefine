@@ -68,9 +68,9 @@ void LoadAppFont() {
         }
     }
 
-    // The backend needs to be told to recreate the font texture.
-    ImGui_ImplOpenGL3_DestroyFontsTexture();
-    ImGui_ImplOpenGL3_CreateFontsTexture();
+    // The backend needs to be told to recreate all device objects (including the font texture).
+    ImGui_ImplOpenGL3_DestroyDeviceObjects();
+    ImGui_ImplOpenGL3_CreateDeviceObjects();
 }
 
 
