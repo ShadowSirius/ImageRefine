@@ -30,12 +30,48 @@
 
 // --- Custom Drawing ---
 #include "image_drawing.h"
+#include "imgui_impl_opengl3.h" // For font texture reloading
 
 // --- JSON Library ---
 #include "json.hpp"
 
 // for convenience
 using json = nlohmann::json;
+
+
+// --- Global App Settings ---
+static char current_font_path[512] = "";
+static float base_font_size = 14.0f;
+static float highDPIscaleFactor = 1.0f;
+
+
+// --- Font Loading Helper ---
+// Reloads the font atlas with the current font settings.
+void LoadAppFont() {
+    ImGuiIO& io = ImGui::GetIO();
+    io.Fonts->Clear();
+
+    ImFontConfig font_cfg;
+    font_cfg.OversampleH = 2;
+    font_cfg.OversampleV = 2;
+
+    // Load the default ImGui font as a fallback.
+    io.Fonts->AddFontDefault();
+
+    // Load the custom font if the path is set and valid.
+    if (strlen(current_font_path) > 0) {
+        if (std::filesystem::exists(current_font_path)) {
+            // Add the custom font. Upon success, ImGui will use the last font added as default for rendering.
+            io.Fonts->AddFontFromFileTTF(current_font_path, base_font_size * highDPIscaleFactor, &font_cfg);
+        } else {
+            std::cerr << "Warning: Font file not found, using default: " << current_font_path << std::endl;
+        }
+    }
+
+    // The backend needs to be told to recreate the font texture.
+    ImGui_ImplOpenGL3_DestroyFontsTexture();
+    ImGui_ImplOpenGL3_CreateFontsTexture();
+}
 
 
 // --- Data Structures ---
@@ -240,7 +276,6 @@ int main() {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
     
-    float highDPIscaleFactor = 1.0f;
     #if (GLFW_VERSION_MAJOR > 3) || (GLFW_VERSION_MAJOR == 3 && GLFW_VERSION_MINOR >= 3)
         float xscale, yscale;
         glfwGetWindowContentScale(window, &xscale, &yscale);
@@ -249,12 +284,27 @@ int main() {
         }
     #endif
     
-    ImGui::GetStyle().ScaleAllSizes(highDPIscaleFactor);
-
     ImGui::StyleColorsDark();
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glsl_version);
     
+    // --- FONT & STYLE SETUP ---
+    ImGui::GetStyle().ScaleAllSizes(highDPIscaleFactor);
+
+    const char* default_font = "C:/Windows/Fonts/tahoma.ttf";
+    if (std::filesystem::exists(default_font)) {
+        strncpy(current_font_path, default_font, sizeof(current_font_path) - 1);
+    }
+
+    // Add fonts before the first NewFrame(). It will build the atlas automatically.
+    ImFontConfig font_cfg;
+    font_cfg.OversampleH = 2;
+    font_cfg.OversampleV = 2;
+    io.Fonts->AddFontDefault(); // Base default font
+    if (strlen(current_font_path) > 0) {
+        io.Fonts->AddFontFromFileTTF(current_font_path, base_font_size * highDPIscaleFactor, &font_cfg);
+    }
+
     // --- Application State ---
     std::vector<std::unique_ptr<LoadedImage>> images;
     int selectedImageIndex = -1;
@@ -291,6 +341,15 @@ int main() {
         glfwPollEvents();
         ImGui_ImplOpenGL3_NewFrame(); ImGui_ImplGlfw_NewFrame(); ImGui::NewFrame();
         
+        // --- Hotkeys ---
+        if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Equal, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadAdd, false))) {
+            base_font_size += 1.0f;
+            LoadAppFont();
+        }
+        if (io.KeyCtrl && (ImGui::IsKeyPressed(ImGuiKey_Minus, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadSubtract, false))) {
+            base_font_size = std::max(6.0f, base_font_size - 1.0f);
+            LoadAppFont();
+        }
         if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_Z, false)) {
             if (!undo_stack.empty()) {
                 redo_stack.push_back(GetCurrentState());
@@ -406,6 +465,25 @@ int main() {
             }
             ImGui::Separator();
 
+            if (ImGui::CollapsingHeader("UI Settings")) {
+                ImGui::Text("Font: %s", strlen(current_font_path) > 0 ? std::filesystem::path(current_font_path).filename().string().c_str() : "Default");
+                if (ImGui::Button("Select Font...")) {
+                    char const * filterPatterns[2] = { "*.ttf", "*.otf" };
+                    char const * selectedPath = tinyfd_openFileDialog("Select Font File", "C:/Windows/Fonts/", 2, filterPatterns, "Font Files", 0);
+                    if (selectedPath) {
+                        strncpy(current_font_path, selectedPath, sizeof(current_font_path) - 1);
+                        LoadAppFont();
+                    }
+                }
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(100 * highDPIscaleFactor);
+                if (ImGui::InputFloat("Font Size", &base_font_size, 0.5f, 1.0f, "%.1f")) {
+                    base_font_size = std::max(6.0f, base_font_size);
+                    LoadAppFont();
+                }
+            }
+            ImGui::Separator();
+
             ImGui::Text("Editing");
             const char* edit_crop_text = is_editing_crop ? "Finish Crop Edit" : "Edit Crop";
             if (ImGui::Button(edit_crop_text)) { is_editing_crop = !is_editing_crop; }
@@ -427,6 +505,34 @@ int main() {
                 if(ImGui::InputFloat("Height", &crop_rect.height, 1.0f, 10.0f, "%.1f")) { made_change = true; is_preview_dirty = true; }
             }
             ImGui::EndDisabled();
+
+            ImGui::Separator();
+            ImGui::Text("Export Scaling");
+            static float calibration_length_mm = 100.0f;
+            static float desired_output_long_side_mm = 50.0f;
+            static ImVec2 aspect_ratio = {16, 9};
+            ImGui::InputFloat("Scale Marker is (mm)", &calibration_length_mm, 1.0f, 10.0f, "%.2f");
+            ImGui::InputFloat("Output Long Side (mm)", &desired_output_long_side_mm, 1.0f, 10.0f, "%.2f");
+            ImGui::InputFloat2("Aspect Ratio", &aspect_ratio.x, "%.1f");
+            if (ImGui::Button("Calculate Output Res")) {
+                if (calibration_length_mm > 0 && scale_marker.length_px > 0 && aspect_ratio.x > 0 && aspect_ratio.y > 0) {
+                    float pixels_per_mm = scale_marker.length_px / calibration_length_mm;
+                    float long_side_pixels = desired_output_long_side_mm * pixels_per_mm;
+
+                    bool is_landscape = aspect_ratio.x >= aspect_ratio.y;
+                    if (is_landscape) { // Width is the long side
+                        final_w = (int)long_side_pixels;
+                        final_h = (int)(final_w * (aspect_ratio.y / aspect_ratio.x));
+                    } else { // Height is the long side
+                        final_h = (int)long_side_pixels;
+                        final_w = (int)(final_h * (aspect_ratio.x / aspect_ratio.y));
+                    }
+                } else {
+                    final_w = 0; final_h = 0;
+                }
+                is_preview_dirty = true;
+            }
+            ImGui::Text("Output Resolution: %d x %d", final_w, final_h);
 
             ImGui::Separator();
             ImGui::Text("Overlays");
@@ -471,34 +577,6 @@ int main() {
             if (made_change && !ImGui::IsMouseDown(0)) {
                 PushUndoState(GetCurrentState());
             }
-            
-            ImGui::Separator();
-            ImGui::Text("Export Scaling");
-            static float calibration_length_mm = 100.0f;
-            static float desired_output_long_side_mm = 50.0f;
-            static ImVec2 aspect_ratio = {16, 9};
-            ImGui::InputFloat("Scale Marker is (mm)", &calibration_length_mm, 1.0f, 10.0f, "%.2f");
-            ImGui::InputFloat("Output Long Side (mm)", &desired_output_long_side_mm, 1.0f, 10.0f, "%.2f");
-            ImGui::InputFloat2("Aspect Ratio", &aspect_ratio.x, "%.1f");
-            if (ImGui::Button("Calculate Output Res")) {
-                if (calibration_length_mm > 0 && scale_marker.length_px > 0 && aspect_ratio.x > 0 && aspect_ratio.y > 0) {
-                    float pixels_per_mm = scale_marker.length_px / calibration_length_mm;
-                    float long_side_pixels = desired_output_long_side_mm * pixels_per_mm;
-
-                    bool is_landscape = aspect_ratio.x >= aspect_ratio.y;
-                    if (is_landscape) { // Width is the long side
-                        final_w = (int)long_side_pixels;
-                        final_h = (int)(final_w * (aspect_ratio.y / aspect_ratio.x));
-                    } else { // Height is the long side
-                        final_h = (int)long_side_pixels;
-                        final_w = (int)(final_h * (aspect_ratio.x / aspect_ratio.y));
-                    }
-                } else {
-                    final_w = 0; final_h = 0;
-                }
-                is_preview_dirty = true;
-            }
-            ImGui::Text("Output Resolution: %d x %d", final_w, final_h);
             
             ImGui::Separator();
             ImGui::Text("Batch Export");
@@ -556,11 +634,12 @@ int main() {
 
                                     if (font_loaded) {
                                         float scale_x = (crop_w > 0) ? (float)final_width / crop_w : 1.0f;
+                                        float scale_y = (crop_h > 0) ? (float)final_height / crop_h : 1.0f;
 
                                         // Draw Time Scale Marker
                                         {
                                             ImVec2 scale_start_relative(scale_marker.start_pos_px.x - crop_x, scale_marker.start_pos_px.y - crop_y);
-                                            ImVec2 scale_start_on_final(scale_start_relative.x * scale_x, scale_start_relative.y * scale_x);
+                                            ImVec2 scale_start_on_final(scale_start_relative.x * scale_x, scale_start_relative.y * scale_y);
                                             float scale_length_on_final = scale_marker.length_px * scale_x;
 
                                             unsigned char r = (unsigned char)(scale_marker.color.x * 255);
@@ -593,7 +672,7 @@ int main() {
                                         // Draw Text Boxes
                                         for (const auto& tb : text_boxes) {
                                             ImVec2 tb_pos_relative(tb.position_px.x - crop_x, tb.position_px.y - crop_y);
-                                            ImVec2 tb_pos_on_final(tb_pos_relative.x * scale_x, tb_pos_relative.y * scale_x);
+                                            ImVec2 tb_pos_on_final(tb_pos_relative.x * scale_x, tb_pos_relative.y * scale_y);
 
                                             unsigned char r = (unsigned char)(tb.color.x * 255);
                                             unsigned char g = (unsigned char)(tb.color.y * 255);
@@ -683,10 +762,11 @@ int main() {
                             ImVec2 preview_image_screen_pos = ImGui::GetItemRectMin();
 
                             float scale_x = (crop_rect.width > 0) ? (float)preview_width / crop_rect.width : 1.0f;
+                            float scale_y = (crop_rect.height > 0) ? (float)preview_height / crop_rect.height : 1.0f;
 
                             // Draw Time Scale Marker
                             ImVec2 scale_start_relative(scale_marker.start_pos_px.x - crop_rect.x, scale_marker.start_pos_px.y - crop_rect.y);
-                            ImVec2 scale_start_on_preview(scale_start_relative.x * scale_x, scale_start_relative.y * scale_x); // Use scale_x for both for uniform scaling
+                            ImVec2 scale_start_on_preview(scale_start_relative.x * scale_x, scale_start_relative.y * scale_y);
                             float scale_length_on_preview = scale_marker.length_px * scale_x;
                             ImVec2 scale_start_screen(preview_image_screen_pos.x + scale_start_on_preview.x * zoom_level, preview_image_screen_pos.y + scale_start_on_preview.y * zoom_level);
                             ImVec2 scale_end_screen(ImVec2(scale_start_screen.x + scale_length_on_preview * zoom_level, scale_start_screen.y));
@@ -704,7 +784,7 @@ int main() {
                             // Draw Text Boxes
                             for (const auto& tb : text_boxes) {
                                 ImVec2 tb_pos_relative(tb.position_px.x - crop_rect.x, tb.position_px.y - crop_rect.y);
-                                ImVec2 tb_pos_on_preview(tb_pos_relative.x * scale_x, tb_pos_relative.y * scale_x); // Use scale_x for both
+                                ImVec2 tb_pos_on_preview(tb_pos_relative.x * scale_x, tb_pos_relative.y * scale_y);
                                 ImVec2 text_pos_screen(preview_image_screen_pos.x + tb_pos_on_preview.x * zoom_level, preview_image_screen_pos.y + tb_pos_on_preview.y * zoom_level);
                                 draw_list->AddText(NULL, tb.font_size * scale_x * zoom_level, text_pos_screen, ImGui::ColorConvertFloat4ToU32(tb.color), tb.text);
                             }

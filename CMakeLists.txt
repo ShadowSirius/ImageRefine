@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # --- Find Packages ---
-find_package(glfw3 3.3 REQUIRED)
+# find_package(glfw3 3.3 REQUIRED) # Using local libs instead
 find_package(OpenGL REQUIRED)
 
 # --- 強制編譯器使用 UTF-8 (來自您的範本) ---
@@ -63,8 +63,9 @@ target_include_directories(ImageEditorApp PUBLIC
 # ------------------------------------------------------------------
 # 告訴連結器需要用到哪些函式庫
 target_link_libraries(ImageEditorApp PRIVATE
-    glfw
+    "${CMAKE_CURRENT_SOURCE_DIR}/libs/glfw-mingw/libglfw3.a"
     OpenGL::GL
+    gdi32 # Needed for GLFW on Windows/MinGW
 )
 
 # 在 Windows 上，可以隱藏執行時的黑色主控台視窗
