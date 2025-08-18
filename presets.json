@@ -1,0 +1,37 @@
+[
+    {
+        "calibration_length_mm": 10.0,
+        "name": "DL850",
+        "output_dpi": 100,
+        "output_long_side_px": 1500,
+        "rect": {
+            "height": 810.1063232421875,
+            "width": 1830.10693359375,
+            "x": 80.31914520263672,
+            "y": 85.74471282958984
+        },
+        "scale_marker": {
+            "color": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ],
+            "font_color": [
+                0.0,
+                0.0,
+                0.0,
+                1.0
+            ],
+            "font_size": 14.0,
+            "length_px": 200.0,
+            "start_pos_px": [
+                25.888507843017578,
+                230.5164794921875
+            ],
+            "text": "10s",
+            "thickness": 2.0
+        },
+        "text_groups": []
+    }
+]

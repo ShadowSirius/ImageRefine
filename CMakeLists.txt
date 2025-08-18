@@ -18,6 +18,7 @@ endif()
 # 1. 將所有第三方函式庫的原始碼檔案整理成一個變數
 # ------------------------------------------------------------------
 set(EDITOR_SOURCES
+    image_drawing.cpp
     libs/imgui/imgui.cpp
     libs/imgui/imgui_widgets.cpp
     libs/imgui/imgui_draw.cpp
@@ -47,7 +48,7 @@ target_include_directories(ImageEditorApp PUBLIC
     # GLFW 的頭文件路徑
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/glfw-vs"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/GLFW"
-
+    
     # tinyfiledialogs 和 stb_image 的路徑
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/tinyfiledialogs"
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/stb"
