@@ -8,17 +8,21 @@ project(ImageEditor_tinyfd)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# --- 強制編譯器使用 UTF-8 (來自您的範本) ---
-# 這對於處理包含非 ASCII 字元的檔案路徑很有幫助
 if(CMAKE_COMPILER_IS_GNUCXX OR CMAKE_COMPILER_IS_CLANGXX)
     add_compile_options(-finput-charset=UTF-8 -fexec-charset=UTF-8)
 endif()
 
+# Define GLFW_INCLUDE_NONE to prevent GLFW from including GL/gl.h
+add_definitions(-DGLFW_INCLUDE_NONE)
+
 # ------------------------------------------------------------------
-# 1. 將所有第三方函式庫的原始碼檔案整理成一個變數
+# 1. Sources
 # ------------------------------------------------------------------
 set(EDITOR_SOURCES
-    image_drawing.cpp
+    src/AppState.cpp
+    src/DrawUtils.cpp
+    src/ImageUtils.cpp
+    src/UI.cpp
     libs/imgui/imgui.cpp
     libs/imgui/imgui_widgets.cpp
     libs/imgui/imgui_draw.cpp
@@ -30,59 +34,55 @@ set(EDITOR_SOURCES
 )
 
 # ------------------------------------------------------------------
-# 2. 建立執行檔
+# 2. Executable
 # ------------------------------------------------------------------
-# 將 main.cpp 和所有來源檔編譯成一個名為 ImageEditorApp 的執行檔
 add_executable(ImageEditorApp main.cpp ${EDITOR_SOURCES})
 
 # ------------------------------------------------------------------
-# 3. 指定頭文件路徑
+# 3. Include Directories
 # ------------------------------------------------------------------
-# 告訴編譯器去哪裡找 #include 的檔案
 target_include_directories(ImageEditorApp PUBLIC
+    "${CMAKE_CURRENT_SOURCE_DIR}"
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
-    # ImGui 相關路徑
+    "${CMAKE_CURRENT_SOURCE_DIR}/src"
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/imgui"
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/imgui/backends"
-    
-    # GLFW 的頭文件路徑
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/glfw-vs"
     "${CMAKE_CURRENT_SOURCE_DIR}/include/GLFW"
-    
-    # tinyfiledialogs 和 stb_image 的路徑
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/tinyfiledialogs"
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/stb"
-
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/glad/include"
-
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/nlohmann_json"
 )
 
 # ------------------------------------------------------------------
-# 4. 指定連結器搜尋函式庫的路徑
+# 4. Link Directories
 # ------------------------------------------------------------------
-# **重要**: 請確認您的 libglfw3.a 或 glfw3.lib 位於此資料夾內
-# 這個路徑是針對使用 MinGW-w64 編譯器的範例
 target_link_directories(ImageEditorApp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/glfw-mingw/"
 )
-# 如果您使用 Visual Studio, 請將上面那行改為:
-# target_link_directories(ImageEditorApp PRIVATE
-#     "${CMAKE_CURRENT_SOURCE_DIR}/libs/glfw-precompiled/lib-vc2022"
-# )
 
 # ------------------------------------------------------------------
-# 5. 連結所有函式庫 (參考您的範本)
+# 5. Link Libraries
 # ------------------------------------------------------------------
-# 告訴連結器需要用到哪些函式庫
-target_link_libraries(ImageEditorApp PRIVATE
-    glfw3       # GLFW 主要函式庫
-    opengl32    # OpenGL
-    gdi32       # Windows GDI, ImGui 可能會用到
-    imm32       # Windows Input Method Manager, 同上
-)
+# Default to Windows libs as per original project
+if(WIN32)
+    target_link_libraries(ImageEditorApp PRIVATE
+        glfw3
+        opengl32
+        gdi32
+        imm32
+    )
+else()
+    # Fallback for Linux if attempting to build there (requires system libs)
+    target_link_libraries(ImageEditorApp PRIVATE
+        glfw
+        GL
+        dl
+        pthread
+    )
+endif()
 
-# 在 Windows 上，可以隱藏執行時的黑色主控台視窗
 if(WIN32)
     set_target_properties(ImageEditorApp PROPERTIES WIN32_EXECUTABLE ON)
 endif()
