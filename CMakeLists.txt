@@ -1,3 +1,4 @@
+add_compile_definitions(GLFW_INCLUDE_NONE)
 # CMake 最低版本要求
 cmake_minimum_required(VERSION 3.15)
 
@@ -61,7 +62,7 @@ target_include_directories(ImageEditorApp PUBLIC
 # ------------------------------------------------------------------
 # 4. 指定連結器搜尋函式庫的路徑
 # ------------------------------------------------------------------
-# **重要**: 請確認您的 libglfw3.a 或 glfw3.lib 位於此資料夾內
+# **重要**: 請確認您的 libglfw.a 或 glfw.lib 位於此資料夾內
 # 這個路徑是針對使用 MinGW-w64 編譯器的範例
 target_link_directories(ImageEditorApp PRIVATE
     "${CMAKE_CURRENT_SOURCE_DIR}/libs/glfw-mingw/"
@@ -76,10 +77,8 @@ target_link_directories(ImageEditorApp PRIVATE
 # ------------------------------------------------------------------
 # 告訴連結器需要用到哪些函式庫
 target_link_libraries(ImageEditorApp PRIVATE
-    glfw3       # GLFW 主要函式庫
-    opengl32    # OpenGL
-    gdi32       # Windows GDI, ImGui 可能會用到
-    imm32       # Windows Input Method Manager, 同上
+    glfw       # GLFW 主要函式庫
+    GL    # OpenGL
 )
 
 # 在 Windows 上，可以隱藏執行時的黑色主控台視窗
