@@ -677,7 +677,8 @@ int main() {
             if (ImGui::CollapsingHeader("UI Settings")) {
                 ImGui::Text("Font: %s", strlen(current_font_path) > 0 ? std::filesystem::path(current_font_path).filename().string().c_str() : "Default");
                 if (ImGui::Button("Select Font...")) {
-                    char const * selectedPath = tinyfd_openFileDialog("Select Font File", "C:/Windows/Fonts/", 2, (const char*[]){"*.ttf", "*.otf"}, "Font Files", 0);
+                    const char* font_filters[] = {"*.ttf", "*.otf"};
+                    char const * selectedPath = tinyfd_openFileDialog("Select Font File", "C:/Windows/Fonts/", 2, font_filters, "Font Files", 0);
                     if (selectedPath) {
                         strncpy(current_font_path, selectedPath, sizeof(current_font_path) - 1);
                         LoadAppFont();
@@ -887,7 +888,7 @@ int main() {
                                         ImVec2 scale_start_relative(scale_marker.start_pos_px.x - crop_x_src, scale_marker.start_pos_px.y - crop_y_src);
                                         ImVec2 scale_start_on_final(scale_start_relative.x * scale_x, scale_start_relative.y * scale_y);
                                         float scale_length_on_final = scale_marker.length_px * scale_x;
-                                        update_bounds(scale_start_on_final.x, scale_start_on_final.y - 5, scale_length_on_final, 10);
+                                        update_bounds(scale_start_on_final.x, scale_start_on_final.y - 5.0f * scale_y, scale_length_on_final, 10);
                                         
                                         // Bounding box of Text Groups
                                         for (const auto& tg : text_groups) {
@@ -934,12 +935,12 @@ int main() {
                                                 unsigned char r = (unsigned char)(scale_marker.color.x * 255); unsigned char g = (unsigned char)(scale_marker.color.y * 255); unsigned char b = (unsigned char)(scale_marker.color.z * 255); unsigned char a = (unsigned char)(scale_marker.color.w * 255);
                                                 int thickness = std::max(1, (int)(scale_marker.thickness * scale_x));
                                                 my_drawLine_clipped(final_output_image.data(), out_w, out_h, x0, y0, x1, y0, r, g, b, a, thickness);
-                                                my_drawLine_clipped(final_output_image.data(), out_w, out_h, x0, y0 - 5, x0, y0 + 5, r, g, b, a, thickness);
-                                                my_drawLine_clipped(final_output_image.data(), out_w, out_h, x1, y0 - 5, x1, y0 + 5, r, g, b, a, thickness);
+                                                my_drawLine_clipped(final_output_image.data(), out_w, out_h, x0, y0 - (int)(5.0f * scale_y), x0, y0 + (int)(5.0f * scale_y), r, g, b, a, thickness);
+                                                my_drawLine_clipped(final_output_image.data(), out_w, out_h, x1, y0 - (int)(5.0f * scale_y), x1, y0 + (int)(5.0f * scale_y), r, g, b, a, thickness);
                                                 float scaled_font_size = scale_marker.font_size * scale_x;
                                                 ImVec2 text_size_est = ImGui::CalcTextSize(scale_marker.text); float text_width_est = text_size_est.x * (scaled_font_size / ImGui::GetFontSize());
                                                 int text_x = x0 + (int)(scale_length_on_final / 2.0f) - (int)(text_width_est / 2.0f);
-                                                int text_y = y0 - (int)scaled_font_size - 2;
+                                                int text_y = y0 - (int)scaled_font_size - (int)(2.0f * scale_y);
                                                 unsigned char tr = (unsigned char)(scale_marker.font_color.x * 255); unsigned char tg = (unsigned char)(scale_marker.font_color.y * 255); unsigned char tb = (unsigned char)(scale_marker.font_color.z * 255); unsigned char ta = (unsigned char)(scale_marker.font_color.w * 255);
                                                 my_drawText_clipped(final_output_image.data(), out_w, out_h, text_x, text_y, scale_marker.text, &font_info, scaled_font_size, tr, tg, tb, ta);
                                             }
@@ -1100,10 +1101,10 @@ int main() {
                             ImVec2 scale_start_screen(image_area_screen_pos.x + scale_start_on_preview.x * zoom_level, image_area_screen_pos.y + scale_start_on_preview.y * zoom_level);
                             ImVec2 scale_end_screen(ImVec2(scale_start_screen.x + scale_length_on_preview * zoom_level, scale_start_screen.y));
                             ImU32 scale_line_color = ImGui::ColorConvertFloat4ToU32(scale_marker.color);
-                            float line_thickness = scale_marker.thickness; 
+                            float line_thickness = scale_marker.thickness * scale_x * zoom_level;
                             draw_list->AddLine(scale_start_screen, scale_end_screen, scale_line_color, line_thickness);
                             draw_list->AddLine(ImVec2(scale_start_screen.x, scale_start_screen.y - 5), ImVec2(scale_start_screen.x, scale_start_screen.y + 5), scale_line_color, line_thickness);
-                            draw_list->AddLine(ImVec2(scale_end_screen.x, scale_end_screen.y-5), ImVec2(scale_end_screen.x, scale_end_screen.y+5), scale_line_color, line_thickness);
+                            draw_list->AddLine(ImVec2(scale_end_screen.x, scale_end_screen.y - 5.0f * scale_y * zoom_level), ImVec2(scale_end_screen.x, scale_end_screen.y + 5.0f * scale_y * zoom_level), scale_line_color, line_thickness);
                             float scaled_font_size_marker = scale_marker.font_size * scale_x * zoom_level;
                             ImVec2 text_size_scale = ImGui::CalcTextSize(scale_marker.text);
                             ImVec2 text_pos_scale(scale_start_screen.x + (scale_length_on_preview * zoom_level / 2.0f) - (text_size_scale.x * (scaled_font_size_marker / ImGui::GetFontSize()) / 2.0f), scale_start_screen.y - scaled_font_size_marker - (2 * zoom_level));
@@ -1139,8 +1140,8 @@ int main() {
                                             auto_pos.y += base_font_size_scaled * 0.5f;
                                         }
 
-                                        auto_pos.x += part.offset_px.x * scale_x * zoom_level;
-                                        auto_pos.y += part.offset_px.y * scale_y * zoom_level;
+                                        auto_pos.x += part.offset_px.x * zoom_level;
+                                        auto_pos.y += part.offset_px.y * zoom_level;
 
                                         draw_list->AddText(NULL, part_font_size_scaled, auto_pos, ImGui::ColorConvertFloat4ToU32(final_color), part.text);
                                     }
@@ -1185,11 +1186,11 @@ int main() {
                         ImVec2 scale_start_screen(image_screen_pos.x + scale_marker.start_pos_px.x * zoom_level, image_screen_pos.y + scale_marker.start_pos_px.y * zoom_level);
                         ImVec2 scale_end_screen(ImVec2(scale_start_screen.x + scale_marker.length_px * zoom_level, scale_start_screen.y));
                         ImU32 scale_line_color = ImGui::ColorConvertFloat4ToU32(scale_marker.color);
-                        draw_list->AddLine(scale_start_screen, scale_end_screen, scale_line_color, scale_marker.thickness);
-                        draw_list->AddLine(ImVec2(scale_start_screen.x, scale_start_screen.y-5), ImVec2(scale_start_screen.x, scale_start_screen.y+5), scale_line_color, scale_marker.thickness);
-                        draw_list->AddLine(ImVec2(scale_end_screen.x, scale_end_screen.y-5), ImVec2(scale_end_screen.x, scale_end_screen.y+5), scale_line_color, scale_marker.thickness);
+                        draw_list->AddLine(scale_start_screen, scale_end_screen, scale_line_color, scale_marker.thickness * zoom_level);
+                        draw_list->AddLine(ImVec2(scale_start_screen.x, scale_start_screen.y - 5.0f * zoom_level), ImVec2(scale_start_screen.x, scale_start_screen.y + 5.0f * zoom_level), scale_line_color, scale_marker.thickness * zoom_level);
+                        draw_list->AddLine(ImVec2(scale_end_screen.x, scale_end_screen.y - 5.0f * zoom_level), ImVec2(scale_end_screen.x, scale_end_screen.y + 5.0f * zoom_level), scale_line_color, scale_marker.thickness * zoom_level);
                         ImVec2 text_size_scale = ImGui::CalcTextSize(scale_marker.text);
-                        draw_list->AddText(NULL, scale_marker.font_size * zoom_level, ImVec2(scale_start_screen.x + (scale_marker.length_px * zoom_level / 2) - text_size_scale.x * (scale_marker.font_size * zoom_level / ImGui::GetFontSize()) / 2.0f, scale_start_screen.y - (scale_marker.font_size * zoom_level) - 2), ImGui::ColorConvertFloat4ToU32(scale_marker.font_color), scale_marker.text);
+                        draw_list->AddText(NULL, scale_marker.font_size * zoom_level, ImVec2(scale_start_screen.x + (scale_marker.length_px * zoom_level / 2) - text_size_scale.x * (scale_marker.font_size * zoom_level / ImGui::GetFontSize()) / 2.0f, scale_start_screen.y - (scale_marker.font_size * zoom_level) - 2.0f * zoom_level), ImGui::ColorConvertFloat4ToU32(scale_marker.font_color), scale_marker.text);
 
                         for (int i=0; i < text_groups.size(); ++i) {
                             const auto& tg = text_groups[i];
